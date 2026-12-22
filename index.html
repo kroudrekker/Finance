@@ -21,6 +21,9 @@ main,header,nav,.bound{width:min(100%,570px);margin:auto}header,.row,.entry,.fle
 .receipt .neg{color:var(--red)}
 .receipt svg{margin-left:6px}
 @media(max-width:365px){.mark{min-width:94px;padding:0 6px;font-size:13px}.periods button{font-size:13px}.bill{gap:6px}}
+.restore{min-height:44px;padding:0 10px;background:var(--tint);color:var(--blue);border-radius:14px;font-size:14px;max-width:120px}
+.billMoney.skipped{text-decoration:line-through;color:var(--mut)}
+#planCode{font-family:monospace}
 </style></head><body><header></header><main></main><div class="foot"><nav></nav></div><dialog id="modal"></dialog><div class="toast" hidden></div><input type="file" accept=".json,application/json" id="file" style="display:none">
 <script>
 'use strict';
@@ -47,11 +50,11 @@ const p=start(d),end=next(d),xs=book.tx.filter(x=>x.date<=d),ps=xs.filter(x=>x.d
 const balance=book.opening+sumTx(1,xs)-sumTx(0,xs)-sumTx(2,xs);
 let reserved=0,covered=0;
 const items=book.plan.map(i=>{
-const used=(start(book.since)===p?(i.prior||0):0)+total(ps.filter(x=>x.plan===i.id).map(x=>x.amount)),target=i.amount[idx],left=Math.max(0,target-used);
+const used=(start(book.since)===p?(i.prior||0):0)+total(ps.filter(x=>x.plan===i.id).map(x=>x.amount)),target=i.amount[idx],skipped=!!i.skipMonths?.includes(cycle(d)),left=skipped?0:Math.max(0,target-used);
 reserved+=left;
 const paidToday=total(ps.filter(x=>x.date===d&&x.plan===i.id).map(x=>x.amount));
 covered+=Math.min(paidToday,Math.max(0,target-used+paidToday));
-return {...i,target,used,left}
+return {...i,target,used,left,skipped}
 });
 const spent=total(ps.filter(x=>x.date===d&&x.type!==1).map(x=>x.amount))-covered,days=Math.round((dateObj(end)-dateObj(d))/86400000),goal=book.goal[idx],free=balance-reserved-book.floor-goal,limit=Math.max(0,Math.floor((free+spent)/days)),available=Math.max(0,limit-spent);
 return {balance,reserved,spent,days,free,limit,available,end,items,goal}}
@@ -62,11 +65,11 @@ async function commit(change,msg){if(writing)return;if(accepting){report(Error('
 function setup(edit=false){
 const a=book||{opening:0,floor:0,goal:[0,0],pay:seed.pay};
 dialog(edit?'Параметры бюджета':'Начало учёта','<p class="hint">'+(edit?'Начальный остаток относится к дате '+fmt(book.since)+'. Изменение скорректирует весь баланс.':'Укажи, сколько сейчас на карте. Уже полученную зарплату повторно добавлять не нужно.')+'</p>'+cash('opening',edit?'Первоначальный остаток':'Сейчас на карте, ₽',edit?a.opening:null,'class="money"')+cash('floor','Постоянный неснижаемый остаток',a.floor)+'<h3>Дополнительно сохранить к выплате</h3><div class="pair">'+cash('g0','К 20-му числу',a.goal[0])+cash('g1','К 5-му числу',a.goal[1])+'</div><h3>Ожидаемые поступления</h3><div class="pair">'+cash('s0','Зарплата, 5-го',a.pay[0])+cash('s1','Аванс, 20-го',a.pay[1])+'</div><p class="hint">В баланс входят только полученные деньги. Если накопления уже заложены в плане, не дублируй их в целях.</p>'+btn(edit?'Сохранить':'Начать учёт','saveSetup()'))}
-function saveSetup(){try{const c=id=>cents(val(id)),opts={opening:c('opening'),floor:c('floor'),goal:[c('g0'),c('g1')],pay:[c('s0'),c('s1')]};let first=!book;commit(()=>{book={...(book||{v:1,since:today(),plan:structuredClone(seed.plan),tx:[]}),...opts}},'Бюджет сохранён').then(()=>{if(first&&book?.plan.length){tab=1;period=part(today());render();toast('Отметь расходы, уже оплаченные до начала учёта')}})}catch(e){report(e)}}
+function saveSetup(){try{const c=id=>cents(val(id)),opts={opening:c('opening'),floor:c('floor'),goal:[c('g0'),c('g1')],pay:[c('s0'),c('s1')]};let first=!book;commit(()=>{book={...(book||{v:1,since:today(),plan:structuredClone(seed.plan),personal:!!seed.personal,tx:[]}),...opts}},'Бюджет сохранён').then(()=>{if(first&&book?.plan.length){tab=1;period=part(today());render();toast('Отметь расходы, уже оплаченные до начала учёта')}})}catch(e){report(e)}}
 function render(){
 $('header').innerHTML='<div class="flex brand">'+ic('brand')+'Ритм</div>'+btn(ic('cloud')+esc(cloud),'account()','chip');
 $('nav').innerHTML=book?['Главная','План','История','Настройки'].map((t,i)=>btn(ic(['home','plan','list','gear'][i])+t,'go('+i+')',tab===i?'on':'')).join(''):'';
-if(!book){main.innerHTML='<section class="hero start">'+waves+'<small>Личный бюджет</small><div class="big">От зарплаты<br>до аванса</div><p>Планируй траты с 5-го по 19-е<br>и с 20-го по 4-е число.</p></section><div class="box sp"><h2 style="margin-top:0">С чего начнём?</h2><p class="mut">'+(seed.plan.length?'План уже заполнен. Укажи баланс на сегодня и выбери, сколько хочешь сохранить.':'Укажи текущий баланс и создай план или загрузи сохранённый бюджет.')+'</p>'+btn('Настроить бюджет','setup()')+btn('Загрузить план или копию JSON','importFile()','secondary')+btn('Войти для синхронизации','account()','secondary')+'</div><p class="hint">Без входа записи останутся только в этом браузере на устройстве. Сохраняй резервные копии.</p>';return}
+if(!book){main.innerHTML='<section class="hero start">'+waves+'<small>Личный бюджет</small><div class="big">От зарплаты<br>до аванса</div><p>Планируй траты с 5-го по 19-е<br>и с 20-го по 4-е число.</p></section><div class="box sp"><h2 style="margin-top:0">С чего начнём?</h2><p class="mut">'+(seed.plan.length?'План уже заполнен. Укажи баланс на сегодня и выбери, сколько хочешь сохранить.':'Укажи текущий баланс и создай план или загрузи сохранённый бюджет.')+'</p>'+(seed.plan.length?'':personalButton())+btn('Настроить бюджет','setup()',seed.plan.length?'primary':'secondary')+btn('Загрузить план или копию JSON','importFile()','secondary')+btn('Войти для синхронизации','account()','secondary')+'</div><p class="hint">Без входа записи останутся только в этом браузере на устройстве. Сохраняй резервные копии.</p>';return}
 main.innerHTML=[home,planView,historyView,settings][tab]()}
 function go(i){tab=i;if(i===1)period=part(today());if(i===2){kind=-1;month=cycle(today())}render();scrollTo(0,0)}
 function home(){
@@ -82,34 +85,101 @@ function explain(){const a=snapshot();dialog('Дневной лимит',pair('�
 function sorted(){return [...book.tx].reverse().sort((a,b)=>b.date.localeCompare(a.date))}
 function entries(xs){return '<div class="box">'+(xs.length?xs.map(x=>'<button class="entry" onclick="editTx(\''+x.id+'\')"><span class="sym">'+ic(x.type===1?'income':x.type===2?'save':x.cat==='Кофе'?'cup':x.cat==='Продукты'?'bag':'out')+'</span><span class="grow">'+esc(x.cat)+'<small>'+fmt(x.date)+(x.note?' · '+esc(x.note):'')+'</small></span><strong class="'+(x.type===1?'pos':'')+'">'+(x.type===1?'+':'−')+money(x.amount)+'</strong></button>').join(''):'<div class="empty mut">Пока нет операций</div>')+'</div>'}
 function planEntry(i){return '<button class="entry" onclick="itemMenu(\''+i.id+'\')"><span class="sym">'+ic(!i.left?'check':i.type===2?'save':'wallet')+'</span><span class="grow">'+esc(i.name)+'<small>'+money(i.used)+' из '+money(i.target)+'</small>'+bar(i.used,i.target)+'</span><strong class="'+(!i.left?'pos':'')+'">'+(i.left?money(i.left):'Готово')+'</strong></button>'}
-function checklistRow(i,active){
- const done=active&&!i.left, saving=i.type===2;
- const summary=done?(i.used>i.target?'Сверх плана '+money(i.used-i.target):'Выполнено полностью'):
+function personalButton(){
+ return btn('Открыть личный план','personalPlan()',book?.plan.length?'secondary':'primary')
+}
+function personalPlan(){
+ dialog('Личный план','<p class="hint">Вставь код из чата один раз на этом устройстве. Для первой загрузки нужен интернет. Код не отправляется на сервер.</p>'+
+ (book?'<p class="hint">Добавятся только недостающие статьи и незаполненные суммы выплат. Баланс и история останутся прежними.</p>':'')+
+ '<form onsubmit="event.preventDefault();unlockPlan()">'+input('planCode','Код плана','','text','autocorrect="off" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="80"')+'<button class="primary">Открыть план</button></form>');
+ $('#planCode').focus()
+}
+function decode64(s){
+ const b=s.replaceAll('-','+').replaceAll('_','/');
+ return Uint8Array.from(atob(b+'='.repeat((4-b.length%4)%4)),c=>c.charCodeAt(0))
+}
+async function unseal(value){
+ const code=value.replace(/\s/g,'');
+ if(!/^[\w-]{22}$/.test(code))throw Error();
+ const key=await crypto.subtle.importKey('raw',decode64(code),'AES-GCM',false,['decrypt']);
+ const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(code));
+ const proof=Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('');
+ let records;
+ try{
+  const res=await fetch(URLBASE+'/rest/v1/ritm_templates?select=sealed',{headers:{apikey:KEY,'x-ritm-plan':proof},cache:'no-store',signal:AbortSignal.timeout(15000)});
+  if(!res.ok)throw Error();
+  records=await res.json()
+ }catch{throw Error('offline')}
+ if(records.length!==1)throw Error();
+ const blob=decode64(records[0].sealed);
+ const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:blob.slice(0,12)},key,blob.slice(12));
+ const t=JSON.parse(new TextDecoder().decode(bytes));
+ return valid({pay:t.pay,plan:t.plan,v:1,since:today(),opening:0,goal:[0,0],floor:0,tx:[]})
+}
+async function unlockPlan(){
+ const field=$('#planCode');
+ let t;
+ if(field.disabled)return;
+ field.disabled=true;
+ try{t=await unseal(field.value)}catch(e){
+  if(modal.open&&field===$('#planCode'))report(Error(e.message==='offline'?'Нет связи с хранилищем. Проверь интернет и повтори.':'Не удалось открыть план. Скопируй код целиком.'));
+  return
+ }finally{field.disabled=false}
+ if(!modal.open||field!==$('#planCode'))return;
+ if(book)return mergePlan(t,true);
+ seed.plan=t.plan;seed.pay=t.pay;seed.personal=true;setup()
+}
+function shownPeriod(){
+ const d=today();
+ return period===part(d)?start(d):next(d)
+}
+function skipAction(i,from,style='secondary'){
+ if(!i||!i.target||(!i.left&&!i.skipped))return '';
+ const text=i.skipped?'Вернуть в план':'Не требуется в этом месяце';
+ return btn(text,"toggleSkip('"+i.id+"','"+cycle(from)+"',"+!i.skipped+")",style)
+}
+function toggleSkip(id,key,skip){
+ const item=book.plan.find(x=>x.id===id);
+ if(!item||![cycle(today()),nextCycle(today())].includes(key))return report(Error('Период изменился. Открой план заново.'));
+ const keys=new Set(item.skipMonths||[]);
+ if(skip){
+  const from=cycle(key),end=add(nextCycle(key),-1);
+  const both=item.amount.every(Boolean)&&start(today())<=from;
+  if(!confirm('Пропустить «'+item.name+'» на '+fmt(from)+' – '+fmt(end)+'? '+(both?'Это коснётся зарплаты и аванса. ':'')+'Оплаченные суммы останутся в истории. Со следующего месяца платёж вернётся.'))return;
+  keys.add(key)
+ }else keys.delete(key);
+ return commit(()=>item.skipMonths=[...keys].filter(k=>k>=cycle(today())),skip?'Платёж пропущен на этот месяц':'Платёж возвращён')
+}
+function checklistRow(i,active,from){
+ const done=active&&!i.left&&!i.skipped, saving=i.type===2;
+ const summary=i.skipped?(i.used?'Учтено '+money(i.used)+' · остаток пропущен':'Не требуется в этом месяце'):
+ done?(i.used>i.target?'Сверх плана '+money(i.used-i.target):'Выполнено полностью'):
  active&&i.used?'Осталось '+money(i.left):saving?'Накопления':'Расход';
  const label=saving?'Отложено':'Оплачено';
  const change="itemEdit('"+i.id+"')";
- const status=active?btn((done?ic('check'):'')+label,"payment('"+i.id+"')",done?'mark marked':'mark'):btn('Изменить',change,'mark');
- return '<div class="bill"><button class="billInfo" onclick="'+change+'"><span class="billName">'+esc(i.name)+'</span><span class="billMoney">'+money(i.target)+ic('pencil')+'</span>'+
- (active?'<small class="'+(i.used>i.target?'neg':done?'pos':'')+'">'+summary+'</small>':'')+
- (active&&i.used&&!done?bar(i.used,i.target):'')+'</button>'+status+'</div>'
+ const status=i.skipped?skipAction(i,from,'restore'):active?btn((done?ic('check'):'')+label,"payment('"+i.id+"')",done?'mark marked':'mark'):btn('Изменить',change,'mark');
+ return '<div class="bill"><button class="billInfo" onclick="'+change+'"><span class="billName">'+esc(i.name)+'</span><span class="billMoney'+(i.skipped?' skipped':'')+'">'+money(i.target)+ic('pencil')+'</span>'+
+ ((active||i.skipped)?'<small class="'+(i.used>i.target?'neg':done?'pos':'')+'">'+summary+'</small>':'')+
+ (active&&i.used&&i.left?bar(i.used,i.target):'')+'</button>'+status+'</div>'
 }
 function planView(){
  const d=today(),active=period===part(d),from=active?start(d):next(d),until=add(next(from),-1);
  const items=snapshot(active?d:from).items.filter(i=>i.target>0).sort((a,b)=>b.target-a.target);
- const sum=total(items.map(i=>i.target)),left=total(items.map(i=>i.left)),count=items.filter(i=>!i.left).length;
+ const required=items.filter(i=>!i.skipped),skips=items.length-required.length;
+ const sum=total(items.map(i=>i.skipped?Math.min(i.used,i.target):i.target)),left=total(items.map(i=>i.left)),count=required.filter(i=>!i.left).length;
  const payNames=['Зарплата','Аванс'];
  return '<div class="row"><h1 style="margin:0">План выплат</h1>'+btn('+ Добавить','itemEdit()','link')+'</div>'+
  '<div class="seg periods">'+['Зарплата · 5-е','Аванс · 20-е'].map((x,i)=>btn(x,'period='+i+';render()',period===i?'on':'')).join('')+'</div>'+
- '<section class="box sp"><div class="row"><b>'+fmt(from)+' – '+fmt(until)+'</b><small>'+(active?'Текущий период':'Следующий период')+'</small></div>'+
+ (!book.personal&&!book.plan.length?personalButton():'')+'<section class="box sp"><div class="row"><b>'+fmt(from)+' – '+fmt(until)+'</b><small>'+(active?'Текущий период':'Следующий период')+'</small></div>'+
  '<button class="row payEdit" onclick="editIncome()"><span>'+payNames[period]+' по плану</span><strong>'+money(book.pay[period])+ic('pencil')+'</strong></button>'+
  '<div class="row"><span>Расходы и накопления</span><strong>'+money(sum)+'</strong></div><div class="line"></div>'+
  '<div class="row"><b>Свободно по плану</b><strong class="'+(book.pay[period]<sum?'neg':'pos')+'">'+money(book.pay[period]-sum)+'</strong></div></section>'+
- (items.length?(active?'<div class="box sp"><div class="row"><b>Осталось распределить</b><strong>'+money(left)+'</strong></div>'+bar(sum-left,sum)+'<small style="margin-top:8px">Выполнено '+count+' из '+items.length+' · Учтено '+money(sum-left)+'</small></div>':'')+
- '<p class="hint">'+(active?'Нажми на сумму, чтобы изменить план. Для полной или частичной оплаты нажми кнопку справа.':'Суммы можно менять уже сейчас. Отметки станут доступны '+fmt(from)+'.')+'</p>'+
- '<div class="box bills">'+items.map(i=>checklistRow(i,active)).join('')+'</div>':
+ (items.length?(active?'<div class="box sp"><div class="row"><b>Осталось распределить</b><strong>'+money(left)+'</strong></div>'+bar(sum-left,sum)+'<small style="margin-top:8px">Выполнено '+count+' из '+required.length+(skips?' · Пропущено '+skips:'')+' · Учтено '+money(sum-left)+'</small></div>':'')+
+ '<p class="hint">'+(active?'Нажми на сумму, чтобы изменить или пропустить платёж на месяц. Кнопка справа — для оплаты.':'Нажми на сумму, чтобы изменить или пропустить платёж на месяц. Оплата станет доступна '+fmt(from)+'.')+'</p>'+
+ '<div class="box bills">'+[...required,...items.filter(i=>i.skipped)].map(i=>checklistRow(i,active,from)).join('')+'</div>':
  '<div class="box empty"><h3>Платежей пока нет</h3><p class="mut">Добавь статью расходов или загрузи свой план.</p>'+btn('Добавить платёж','itemEdit()','link')+'</div>')+
  '<p class="hint">Каждого 5-го и 20-го числа отметки обновляются. Неоплаченные суммы перенеси вручную. Доход внеси при получении.</p>'+
- btn('Загрузить план из JSON','loadPlanOnly()','secondary')+btn('Выплаты и резерв','setup(true)','secondary')
+ (!book.personal&&book.plan.length?personalButton():'')+btn('Загрузить план из JSON','loadPlanOnly()','secondary')+btn('Выплаты и резерв','setup(true)','secondary')
 }
 function editIncome(){
  const label=period?'Аванс 20-го числа':'Зарплата 5-го числа';
@@ -122,7 +192,7 @@ function saveIncome(idx){
 }
 function payment(id){
  const d=today(),p=start(d),i=snapshot(d).items.find(t=>t.id===id);
- if(!i?.target)return;
+ if(!i?.target||i.skipped)return;
  const saving=i.type===2,first=start(book.since)===p;
  const paid=sorted().filter(x=>x.plan===id&&x.date>=p&&x.date<=d);
  const before=first?i.prior||0:0;
@@ -141,7 +211,7 @@ function payment(id){
   if(before)body+='<div class="row"><span>До начала учёта<small>'+money(before)+'</small></span>'+btn('Изменить',"prior('"+id+"')",'link')+'</div>';
   body+=paid.map(x=>'<div class="row receipt">'+btn(fmt(x.date)+' · '+money(x.amount)+ic('pencil'),"editTx('"+x.id+"')",'link')+btn('Отменить',"undoPayment('"+x.id+"')",'link neg')+'</div>').join('')
  }
- dialog(esc(i.name),body+btn('Изменить план',"itemEdit('"+id+"')",'secondary'))
+ dialog(esc(i.name),body+skipAction(i,p)+btn('Изменить план',"itemEdit('"+id+"')",'secondary'))
 }
 function recordPayment(id,p,expected,initial){
  try{
@@ -162,7 +232,7 @@ function undoPayment(id){
  }
 }
 function itemMenu(id){payment(id)}
-function mergePlan(incoming){
+function mergePlan(incoming,personal=false){
  const nameKey=s=>s.trim().toLowerCase();
  const plan=structuredClone(book.plan);
  let added=0;
@@ -171,10 +241,10 @@ function mergePlan(incoming){
   plan.push({id:uid(),name:i.name,type:i.type,amount:[...i.amount]});added++
  }
  const pay=book.pay.map((n,j)=>n||incoming.pay[j]);
- if(!added&&pay.every((n,j)=>n===book.pay[j]))return toast('Все статьи уже есть в плане');
- if(!confirm('Новых статей: '+added+'. Заполнить их и недостающие суммы выплат? История, баланс и существующие статьи сохранятся.'))return;
+ if((!personal||book.personal)&&!added&&pay.every((n,j)=>n===book.pay[j])){modal.close();return toast('Все статьи уже есть в плане')}
+ if(!personal&&!confirm('Новых статей: '+added+'. Заполнить их и недостающие суммы выплат? История, баланс и существующие статьи сохранятся.'))return;
  tab=1;period=part(today());
- return commit(()=>{book.plan=plan;book.pay=pay},'План дополнен')
+ return commit(()=>{book.plan=plan;book.pay=pay;if(personal)book.personal=true},personal?'Личный план открыт':'План дополнен')
 }
 function prior(id){const i=book.plan.find(x=>x.id===id);dialog('До начала учёта','<p>Сколько уже ушло на «'+esc(i.name)+'» до ввода начального баланса?</p>'+cash('before','Всего в первом периоде',i.prior||i.amount[part(today())])+'<p class="hint">Эта сумма уменьшит резерв только в первом периоде. Баланс и история операций не изменятся. Для отмены введи 0.</p>'+btn('Учесть',"savePrior('"+id+"')"))}
 function savePrior(id){try{const amt=cents(val('before'));commit(()=>book.plan.find(i=>i.id===id).prior=amt,'Резерв пересчитан')}catch(e){report(e)}}
@@ -185,7 +255,7 @@ return '<button class="plain pad" onclick="targetEdit(\''+i.id+'\')"><div class=
 }
 function targetEdit(id){const i=book.plan.find(x=>x.id===id);dialog(esc(i.name),cash('targetsum','Сколько хочешь накопить',i.targetSum||0)+cash('saved','Уже было на отдельном счёте до начала учёта',i.saved||0)+'<p class="hint">Для прогресса учитываются эта сумма и новые переводы. Баланс карты не изменится.</p>'+btn('Сохранить',"setTarget('"+id+"')"))}
 function setTarget(id){try{const a=cents(val('targetsum')),b=cents(val('saved'));commit(()=>Object.assign(book.plan.find(i=>i.id===id),{targetSum:a,saved:b}),'Цель обновлена')}catch(e){report(e)}}
-function itemEdit(id){const i=book.plan.find(t=>t.id===id)||{name:'',amount:[0,0],type:0};dialog(id?'Плановый платёж':'Новый платёж',input('name','Название',i.name,'text','maxlength="48"')+'<label>Вид<select id="ptype" '+(id?'disabled':'')+'><option value="0">Расход</option><option value="2" '+(i.type===2?'selected':'')+'>Накопления</option></select></label><div class="pair">'+cash('p0','Из зарплаты',i.amount[0])+cash('p1','Из аванса',i.amount[1])+'</div><p class="hint">Новый план действует сразу и повторяется каждый месяц. Оставь 0 для периода без платежа. Чтобы отключить оба периода, убери статью из плана.</p>'+btn('Сохранить',"savePlan('"+(id||'')+"')")+(id?btn('Убрать из плана',"removePlan('"+id+"')",'danger'):''));if(id){const el=$('#p'+period);el.focus();el.select()}}
+function itemEdit(id){const i=book.plan.find(t=>t.id===id)||{name:'',amount:[0,0],type:0};dialog(id?'Плановый платёж':'Новый платёж',input('name','Название',i.name,'text','maxlength="48"')+'<label>Вид<select id="ptype" '+(id?'disabled':'')+'><option value="0">Расход</option><option value="2" '+(i.type===2?'selected':'')+'>Накопления</option></select></label><div class="pair">'+cash('p0','Из зарплаты',i.amount[0])+cash('p1','Из аванса',i.amount[1])+'</div><p class="hint">Новый план действует сразу и повторяется каждый месяц. Оставь 0 для периода без платежа. Чтобы отключить оба периода, убери статью из плана.</p>'+btn('Сохранить',"savePlan('"+(id||'')+"')")+(id?skipAction(snapshot(period===part(today())?today():shownPeriod()).items.find(t=>t.id===id),shownPeriod())+btn('Убрать из плана',"removePlan('"+id+"')",'danger'):''));if(id){const el=$('#p'+period);el.focus();el.select()}}
 function savePlan(id){try{const name=val('name'),amount=[cents(val('p0')),cents(val('p1'))];if(!name||!total(amount)||book.plan.some(i=>i.id!==id&&i.name.toLowerCase()===name.toLowerCase()))throw Error('Укажи уникальное название и сумму хотя бы для одной выплаты.');const item={name,amount,type:+val('ptype')};commit(()=>{if(id)Object.assign(book.plan.find(i=>i.id===id),item);else book.plan.push({...item,id:uid()})},'План обновлён')}catch(e){report(e)}}
 function removePlan(id){if(confirm('Убрать регулярный платёж? Прошлые операции сохранятся.'))commit(()=>{book.plan=book.plan.filter(i=>i.id!==id);for(let x of book.tx)if(x.plan===id)x.plan=''},'Платёж убран')}
 let editing='',txType=0;
@@ -196,7 +266,7 @@ let choices=book.plan.filter(i=>i.type===t).map(i=>[i.id,i.name+' · план'])
 if(x&&!pid&&!other.includes(x.cat))other=[x.cat,...other];
 const select=pid||'c'+(x?other.indexOf(x.cat):t===1?part(today()):0),amt=x?.amount??(pid?(book.plan.find(i=>i.id===pid)?.name==='Продукты'?null:snapshot().items.find(i=>i.id===pid)?.left):t===1?book.pay[part(today())]:null);
 dialog(x?'Изменить операцию':'Новая операция','<div class="seg">'+types.map((z,i)=>btn(z,'operation('+i+')',i===t?'on':'')).map((h,i)=>x&&i!==t?'':h).join('')+'</div>'+cash('amt','Сумма, ₽',amt||null,'class="money"')+'<label>Категория<select id="category" onchange="categoryChange()">'+[...choices,...other.map((z,i)=>['c'+i,z])].map(([id,z])=>'<option '+(id===select?'selected':'')+' value="'+id+'">'+esc(z)+'</option>').join('')+'</select></label>'+input('when','Дата',x?.date||today(),'date','min="'+book.since+'" max="'+today()+'"')+input('note','Комментарий',x?.note||'','text','maxlength="96" placeholder="Необязательно"')+'<p class="hint" id="effect"></p>'+btn('Сохранить','saveTx()')+(x?btn('Удалить операцию','deleteTx()','danger'):''));categoryChange(false);$('#amt').focus();$('#amt').select()}
-function categoryChange(change=true){let i=book.plan.find(x=>x.id===val('category'));$('#effect').textContent=i?'Платёж уменьшит остаток по плану за период выбранной даты.':txType===1?'Вноси только деньги, уже поступившие на карту.':'Сумма спишется со свободного остатка.';if(change&&!editing&&txType===1)$('#amt').value=num(book.pay[$('#category').selectedIndex]||0)}
+function categoryChange(change=true){let i=book.plan.find(x=>x.id===val('category'));$('#effect').textContent=i?(i.skipMonths?.includes(cycle(val('when')||today()))?'Платёж пропущен на этот месяц. Расход будет записан, оставшаяся сумма не будет зарезервирована.':'Платёж уменьшит остаток по плану за период выбранной даты.'):txType===1?'Вноси только деньги, уже поступившие на карту.':'Сумма спишется со свободного остатка.';if(change&&!editing&&txType===1)$('#amt').value=num(book.pay[$('#category').selectedIndex]||0)}
 function saveTx(){try{let amount=cents(val('amt')),date=val('when'),p=book.plan.find(i=>i.id===val('category'));if(!amount||!date||date<book.since||date>today())throw Error('Проверь сумму и дату.');const x={id:editing||uid(),type:txType,date,amount,plan:p?.id||'',cat:p?.name||$('#category').selectedOptions[0].textContent,note:val('note')};commit(()=>{if(editing)book.tx[book.tx.findIndex(i=>i.id===editing)]=x;else book.tx.push(x)},'Операция сохранена')}catch(e){report(e)}}
 function deleteTx(){if(confirm('Удалить операцию и пересчитать баланс?'))commit(()=>book.tx=book.tx.filter(i=>i.id!==editing),'Операция удалена')}
 function historyView(){
@@ -205,17 +275,17 @@ for(const x of xs)if(x.type===0)costs.set(x.cat,(costs.get(x.cat)||0)+x.amount);
 return '<h1>История</h1><div class="row"><button class="chip" aria-label="Предыдущий месяц" onclick="month=cycle(add(month,-1));render()" '+(month<=cycle(book.since)?'disabled':'')+'>←</button><b>'+fmt(month)+' – '+fmt(add(end,-1))+' '+add(end,-1).slice(0,4)+'</b><button class="chip" aria-label="Следующий месяц" onclick="month=nextCycle(month);render()" '+(month>=cycle(today())?'disabled':'')+'>→</button></div><div class="box sp">'+pair('Получено',money(sumTx(1,xs)))+pair('Потрачено',money(sumTx(0,xs)))+pair('Отложено',money(sumTx(2,xs)))+'<div class="line"></div>'+pair('Изменение баланса',money(sumTx(1,xs)-sumTx(0,xs)-sumTx(2,xs)))+'</div>'+
 (costs.size?'<details class="box sp"><summary>Расходы по категориям</summary>'+[...costs].sort((a,b)=>b[1]-a[1]).map(([k,v])=>pair(esc(k),money(v))+bar(v,sumTx(0,xs))).join('')+'</details>':'')+
 '<div class="seg">'+['Все','Расходы','Доходы','Отложено'].map((t,i)=>btn(t,'kind='+(i-1)+';render()',kind===i-1?'on':'')).join('')+'</div>'+entries(ys)+btn('Добавить операцию','operation(Math.max(0,kind))')}
-function settings(){return '<h1>Настройки</h1><div class="box">'+[['Выплаты, резерв и цели','setup(true)','wallet'],['План расходов','go(1)','plan'],['Синхронизация','account()','cloud'],['Тема: '+(document.body.classList.contains('dark')?'тёмная':'светлая'),'theme()','gear']].map(([t,j,k])=>btn('<span class="sym">'+ic(k)+'</span><span class="grow">'+t+'</span>'+ic('arrow'),j,'entry')).join('')+'</div><h2>Накопления</h2><div class="box sp">'+savings()+pair('Переведено за всё время',money(sumTx(2,book.tx)))+'</div><p class="hint">Суммы переводов с начала учёта. На доступный баланс накопления не возвращаются автоматически.</p><h2>Данные</h2><div class="box sp"><p class="mut">В JSON хранятся настройки и вся история. Копия не зашифрована. Храни её в личной папке, не загружай на GitHub.</p>'+btn('Сохранить копию JSON','backup()')+btn('Восстановить из JSON','importFile()','secondary')+btn('Операции для Excel (.csv)','csv()','secondary')+'</div><p class="hint">Версия 1.1. Даты операций — по Москве. Приложение учитывает только введённые вручную суммы.</p>'}
+function settings(){return '<h1>Настройки</h1><div class="box">'+[['Выплаты, резерв и цели','setup(true)','wallet'],['План расходов','go(1)','plan'],['Синхронизация','account()','cloud'],['Тема: '+(document.body.classList.contains('dark')?'тёмная':'светлая'),'theme()','gear']].map(([t,j,k])=>btn('<span class="sym">'+ic(k)+'</span><span class="grow">'+t+'</span>'+ic('arrow'),j,'entry')).join('')+'</div><h2>Накопления</h2><div class="box sp">'+savings()+pair('Переведено за всё время',money(sumTx(2,book.tx)))+'</div><p class="hint">Суммы переводов с начала учёта. На доступный баланс накопления не возвращаются автоматически.</p><h2>Данные</h2><div class="box sp"><p class="mut">В JSON хранятся настройки и вся история. Копия не зашифрована. Храни её в личной папке, не загружай на GitHub.</p>'+personalButton()+btn('Сохранить копию JSON','backup()')+btn('Восстановить из JSON','importFile()','secondary')+btn('Операции для Excel (.csv)','csv()','secondary')+'</div><p class="hint">Версия 1.2. Даты операций — по Москве. Приложение учитывает только введённые вручную суммы.</p>'}
 function theme(){document.body.classList.toggle('dark');localStorage.setItem('ritm-dark',document.body.classList.contains('dark')?'1':'0');render()}
 function download(name,data,mime){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:mime}));a.download='Ritm-'+today()+name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
 function backup(){download('.json',JSON.stringify(book,null,2),'application/json')}
 function csv(){const quote=x=>'"'+(/^[\s]*[+=@-]/.test(x)?"'":'')+String(x).replaceAll('"','""')+'"';download('.csv','\uFEFFДата;Тип;Категория;Сумма (руб.);Комментарий\r\n'+sorted().map(x=>[x.date,types[x.type],quote(x.cat),num(x.amount),quote(x.note)].join(';')).join('\r\n'),'text/csv;charset=utf-8')}
 function valid(b){const id=s=>typeof s==='string'&&/^[a-z0-9-]{1,50}$/i.test(s),amt=n=>Number.isSafeInteger(n)&&n>=0&&n<=999999999999,both=a=>Array.isArray(a)&&a.length===2&&a.every(amt),date=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&iso(dateObj(d))===d&&d<=today(),str=s=>typeof s==='string'&&s.length<=150;
-if(b.v!==1||!date(b.since)||!amt(b.opening)||!amt(b.floor)||!both(b.goal)||!both(b.pay)||![b.plan,b.tx].every(xs=>Array.isArray(xs)&&xs.every(i=>id(i.id))&&new Set(xs.map(i=>i.id)).size===xs.length)||!b.plan.every(i=>[0,2].includes(i.type)&&str(i.name)&&both(i.amount)&&amt(i.prior??0)&&amt(i.saved??0)&&amt(i.targetSum??0))||!b.tx.every(x=>[0,1,2].includes(x.type)&&amt(x.amount)&&x.amount>0&&str(x.cat)&&str(x.note)&&date(x.date)&&x.date>=b.since&&(x.plan===''||b.plan.some(i=>i.id===x.plan&&i.type===x.type))))throw Error('Формат копии не подходит или данные повреждены.');return b}
+if(b.v!==1||!date(b.since)||!amt(b.opening)||!amt(b.floor)||!both(b.goal)||!both(b.pay)||![b.plan,b.tx].every(xs=>Array.isArray(xs)&&xs.every(i=>id(i.id))&&new Set(xs.map(i=>i.id)).size===xs.length)||!b.plan.every(i=>[0,2].includes(i.type)&&str(i.name)&&both(i.amount)&&amt(i.prior??0)&&amt(i.saved??0)&&amt(i.targetSum??0)&&(i.skipMonths===undefined||Array.isArray(i.skipMonths)&&i.skipMonths.every(k=>typeof k==='string'&&/^\d{4}-(0[1-9]|1[0-2])-05$/.test(k))))||!b.tx.every(x=>[0,1,2].includes(x.type)&&amt(x.amount)&&x.amount>0&&str(x.cat)&&str(x.note)&&date(x.date)&&x.date>=b.since&&(x.plan===''||b.plan.some(i=>i.id===x.plan&&i.type===x.type))))throw Error('Формат копии не подходит или данные повреждены.');return b}
 let onlyPlan=false;function loadPlanOnly(){importFile(true)}
 function importFile(plan=false){onlyPlan=plan;$('#file').value='';$('#file').click()}
 $('#file').onchange=async e=>{try{let file=e.target.files[0];if(!file)return;const raw=JSON.parse(await file.text());
-if(raw.template===1){const check=valid({pay:raw.pay,plan:raw.plan,v:1,since:today(),opening:0,goal:[0,0],floor:0,tx:[]});if(book)return await mergePlan(check);seed.plan=check.plan;seed.pay=check.pay;setup();return}
+if(raw.template===1){const check=valid({pay:raw.pay,plan:raw.plan,v:1,since:today(),opening:0,goal:[0,0],floor:0,tx:[]});if(book)return await mergePlan(check);seed.plan=check.plan;seed.pay=check.pay;seed.personal=false;setup();return}
 if(onlyPlan)return toast('Выбери файл плана. Копии открываются в настройках.');const b=valid(raw);if(book&&!confirm('Заменить текущий бюджет и его историю данными из файла? При синхронизации изменится и облачная копия.'))return;tab=0;await commit(()=>book=b,'Данные загружены')}catch(e){toast('Не удалось прочитать копию. Проверь JSON и даты.')}}
 function account(){dialog('Синхронизация',session?'<p>'+esc(session.user.email)+'</p><p class="hint">'+esc(cloud)+'. После входа данные синхронизируются при изменениях и возврате в приложение.</p>'+btn('Синхронизировать','sync(true)')+btn('Выйти из облака','logout()','secondary'):'<p class="hint">Вход по почте и паролю пользователя приложения из Supabase Auth. Не используй пароль от GitHub или панели Supabase.</p><form onsubmit="event.preventDefault();login()">'+input('email','Электронная почта','','email','autocomplete="username" required')+input('pass','Пароль приложения','','password','autocomplete="current-password" required')+'<button class="primary" id="signin">Войти</button></form><p class="hint">На личном устройстве сеанс сохраняется. После выхода локальные данные останутся в браузере.</p>')}
 async function api(path,method='GET',body=null,token=''){const res=await fetch(URLBASE+path,{method,cache:'no-store',headers:{apikey:KEY,'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...(path.startsWith('/rest/')?{Prefer:'return=representation'}:{})},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(15000)});if(!res.ok)throw Error(res.status===409?'Изменения на другом устройстве. Повтори синхронизацию.':res.status===401||res.status===400?'Проверь почту и пароль или войди заново.':'Ошибка подключения ('+res.status+').');return res.status===204?null:res.json()}
@@ -250,5 +320,11 @@ async function init(){document.body.classList.toggle('dark',localStorage.getItem
 function tick(){if(activeDay!==today()){activeDay=today();month=cycle(today());period=part(today());render()}}
 setInterval(tick,15000);document.addEventListener('visibilitychange',()=>{if(!document.hidden){tick();if(!modal.open)sync()}});window.addEventListener('online',()=>sync());modal.addEventListener('close',()=>{if(cloud==='Есть обновление')schedule()});
 init().catch(()=>main.innerHTML='<div class="bad">Не удалось открыть локальную базу. Открой приложение в обычном браузере с разрешённым хранением данных.</div>');
-if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(()=>toast('Офлайн-режим недоступен'));
+if('serviceWorker' in navigator&&location.protocol!=='file:'){
+ const sw=navigator.serviceWorker;
+ if(sw.controller)sw.addEventListener('controllerchange',()=>toast('Версия обновлена. Перезапусти приложение.'));
+ sw.register('./sw.js',{updateViaCache:'none'}).then(r=>{
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&navigator.onLine)r.update().catch(()=>{})})
+ }).catch(()=>toast('Офлайн-режим недоступен'))
+}
 </script></body></html>
